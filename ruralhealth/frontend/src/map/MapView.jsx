@@ -41,7 +41,7 @@ export default function MapView({ graph, state, selectedRequest }) {
   return (
     <MapContainer center={center} zoom={10} style={{ height: '100%', width: '100%', borderRadius: 10 }}>
       <TileLayer
-        url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
         attribution='&copy; OpenStreetMap &copy; CARTO'
       />
 
@@ -56,7 +56,7 @@ export default function MapView({ graph, state, selectedRequest }) {
             key={r.road_id}
             positions={[[from.lat, from.lon], [to.lat, to.lon]]}
             pathOptions={{
-              color: closed ? '#e14b4b' : '#37415c',
+              color: closed ? '#e14b4b' : '#94a3b8',
               weight: closed ? 3 : 2,
               dashArray: closed ? '6 6' : null,
               opacity: closed ? 0.9 : 0.6,

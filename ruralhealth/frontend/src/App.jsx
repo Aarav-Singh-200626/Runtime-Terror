@@ -10,10 +10,10 @@ import AIEmergencyAgent from './components/AIEmergencyAgent.jsx'
 import { getGraph, getState, connectLive, tick, subscribeLatency } from './services/api'
 
 const TABS = [
-  { id: 'map', label: '🗺️ Command Center & Map' },
-  { id: 'dashboard', label: '📊 Operations & Queue' },
-  { id: 'sim', label: '🎯 Scenarios & Controls' },
-  { id: 'analytics', label: '📜 Decisions & Analytics' },
+  { id: 'map', label: 'Command Center & Map' },
+  { id: 'dashboard', label: 'Operations & Queue' },
+  { id: 'sim', label: 'Scenarios & Controls' },
+  { id: 'analytics', label: 'Decisions & Analytics' },
 ]
 
 export default function App() {
@@ -71,7 +71,6 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-left">
           <div className="app-title">
-            <span className="title-icon">🏥</span>
             <span className="title-text">Rural Healthcare Dispatch Engine</span>
           </div>
           <div className="live-pill">
@@ -92,11 +91,11 @@ export default function App() {
           </div>
 
           <div className="latency-badge" title="FastAPI A* Graph Calculation Latency">
-            ⚡ {latency.toFixed(2)} ms
+            {latency.toFixed(2)} ms
           </div>
 
           <div className="clock-badge">
-            🕒 {state?.now ? new Date(state.now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+            {state?.now ? new Date(state.now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
           </div>
         </div>
       </header>

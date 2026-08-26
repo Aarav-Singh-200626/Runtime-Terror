@@ -2,68 +2,63 @@ import React, { useState, useEffect, useRef } from 'react'
 import { aiEmergencyAgent } from '../services/api'
 
 export default function AIEmergencyAgent({ graph, onDispatched }) {
-  const [transcript, setTranscript] = useState('Patient has severe chest pain, sweating, and difficulty breathing in Village A.')
+  const [messages, setMessages] = useState([
+    {
+      id: 'welcome',
+      role: 'assistant',
+      text: 'Hello! I am your Rural Healthcare AI Emergency Dispatcher. You can talk to me directly using the microphone or send a message below. How can I help you today?',
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    }
+  ])
+  const [input, setInput] = useState('')
   const [isListening, setIsListening] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
-  const [isProcessing, setIsProcessing] = useState(false)
-  const [response, setResponse] = useState(null)
-  const [executionSteps, setExecutionSteps] = useState([])
-  const [currentStepIndex, setCurrentStepIndex] = useState(-1)
+  const [isTyping, setIsTyping] = useState(false)
+  const [voiceEnabled, setVoiceEnabled] = useState(true)
+  const [activeDispatch, setActiveDispatch] = useState(null)
+
+  const chatEndRef = useRef(null)
   const recognitionRef = useRef(null)
 
-  const samplePrompts = [
-    'Patient has severe chest pain, sweating, and difficulty breathing in Village A.',
-    'Farmer suffered a serious leg fracture after falling from a tractor in Village B.',
-    'Elderly patient having a sudden stroke and loss of consciousness in Village D.',
-    'Child with high fever, dehydration, and severe throat infection in Village E.',
-  ]
+  // Scroll to bottom on new messages
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, isTyping])
 
+  // Setup Web Speech API for voice talk
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
     if (SpeechRecognition) {
-      const recognition = new SpeechRecognition()
-      recognition.continuous = false
-      recognition.interimResults = false
-      recognition.lang = 'en-US'
+      const rec = new SpeechRecognition()
+      rec.continuous = false
+      rec.interimResults = false
+      rec.lang = 'en-US'
 
-      recognition.onstart = () => setIsListening(true)
-      recognition.onend = () => setIsListening(false)
-      recognition.onerror = () => setIsListening(false)
-      recognition.onresult = (event) => {
-        const text = event.results[0][0].transcript
-        setTranscript(text)
-        handleDispatch(text)
+      rec.onstart = () => setIsListening(true)
+      rec.onend = () => setIsListening(false)
+      rec.onerror = () => setIsListening(false)
+      rec.onresult = (event) => {
+        const spokenText = event.results[0][0].transcript
+        if (spokenText && spokenText.trim()) {
+          sendMessage(spokenText)
+        }
       }
-      recognitionRef.current = recognition
+      recognitionRef.current = rec
     }
   }, [])
 
-  const toggleListen = () => {
-    if (!recognitionRef.current) {
-      alert('Speech Recognition is not supported by your browser. You can type your symptom in the text box!')
-      return
-    }
-    if (isListening) {
-      recognitionRef.current.stop()
-    } else {
-      try {
-        recognitionRef.current.start()
-      } catch (e) {
-        recognitionRef.current.stop()
-      }
-    }
-  }
-
+  // Web Speech Synthesis (Speak out loud)
   const speakText = (text) => {
-    if (!window.speechSynthesis) return
+    if (!voiceEnabled || !window.speechSynthesis) return
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(text)
     utterance.rate = 0.95
-    utterance.pitch = 1.05
+    utterance.pitch = 1.0
 
-    // Choose an empathetic natural voice if available
     const voices = window.speechSynthesis.getVoices()
-    const preferredVoice = voices.find(v => v.name.includes('Natural') || v.name.includes('Samantha') || v.name.includes('Google') || v.lang === 'en-US')
+    const preferredVoice = voices.find(v =>
+      v.name.includes('Natural') || v.name.includes('Samantha') || v.name.includes('Google') || v.lang.startsWith('en')
+    )
     if (preferredVoice) utterance.voice = preferredVoice
 
     utterance.onstart = () => setIsSpeaking(true)
@@ -73,208 +68,204 @@ export default function AIEmergencyAgent({ graph, onDispatched }) {
     window.speechSynthesis.speak(utterance)
   }
 
-  const handleDispatch = async (customText) => {
-    const textToSubmit = customText || transcript
-    if (!textToSubmit.trim()) return
-
-    setIsProcessing(true)
-    setResponse(null)
-    setExecutionSteps([])
-    setCurrentStepIndex(0)
-
-    try {
-      // Step 1: progressive visualization
-      setExecutionSteps([
-        { step: 1, label: 'Analyzing symptom severity & mapping constraints...', status: 'RUNNING', ms: '0.3' }
-      ])
-      setCurrentStepIndex(1)
-
-      const res = await aiEmergencyAgent({ transcript: textToSubmit, profile: 'fastest' })
-
-      // Animate execution loader steps
-      if (res.step_trace && res.step_trace.length > 0) {
-        for (let i = 0; i < res.step_trace.length; i++) {
-          await new Promise(r => setTimeout(r, 220))
-          setExecutionSteps(res.step_trace.slice(0, i + 1))
-          setCurrentStepIndex(i + 1)
-        }
+  const toggleListen = () => {
+    if (!recognitionRef.current) {
+      alert('Speech Recognition is not supported by your browser. Please type your message!')
+      return
+    }
+    if (isListening) {
+      recognitionRef.current.stop()
+    } else {
+      try {
+        if (window.speechSynthesis) window.speechSynthesis.cancel()
+        recognitionRef.current.start()
+      } catch (e) {
+        recognitionRef.current.stop()
       }
-
-      setResponse(res)
-      if (res.reply) {
-        speakText(res.reply)
-      }
-      onDispatched && onDispatched(res)
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setIsProcessing(false)
     }
   }
 
+  const sendMessage = async (textToSend) => {
+    const text = textToSend || input
+    if (!text || !text.trim()) return
+
+    const userMsg = {
+      id: Date.now().toString(),
+      role: 'user',
+      text: text.trim(),
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    }
+
+    setMessages(prev => [...prev, userMsg])
+    setInput('')
+    setIsTyping(true)
+
+    try {
+      const res = await aiEmergencyAgent({
+        message: text.trim(),
+        transcript: text.trim(),
+        profile: 'fastest',
+      })
+
+      const aiMsg = {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        text: res.reply || 'Emergency received. Help is on the way.',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        dispatch: res.dispatched ? res : null,
+      }
+
+      setMessages(prev => [...prev, aiMsg])
+
+      if (res.dispatched) {
+        setActiveDispatch(res)
+        onDispatched && onDispatched(res)
+      }
+
+      if (res.reply) {
+        speakText(res.reply)
+      }
+    } catch (err) {
+      const errorMsg = {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        text: 'I received your message. Ambulance dispatch and routing systems are standing by.',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      }
+      setMessages(prev => [...prev, errorMsg])
+    } finally {
+      setIsTyping(false)
+    }
+  }
+
+  const quickPrompts = [
+    'Severe chest pain and difficulty breathing in Village A',
+    'Farmer broke leg after falling in Village B',
+    'How far is the ambulance right now?',
+    'What first aid should I do while waiting?',
+  ]
+
   return (
-    <div className="ai-agent-container grid grid-2">
-      {/* Left Column: Voice & Input Controls */}
-      <div className="card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-          <h3 style={{ margin: 0, color: '#66ffcc' }}>🎙️ Local AI Emergency Voice Agent</h3>
-          <span className="badge AVAILABLE" style={{ fontSize: 11 }}>Ollama LLM + Speech API</span>
-        </div>
-
-        <p className="small" style={{ color: '#aab1c4', marginBottom: 14 }}>
-          Hands-free emergency voice dispatcher with empathetic audio response, constraint-aware hospital allocation, and instant dynamic routing.
-        </p>
-
-        {/* Voice Trigger Pulse Area */}
-        <div className="voice-mic-hero" style={{ textAlign: 'center', padding: '18px 0', background: '#101626', borderRadius: 8, border: '1px solid #1f2a44', marginBottom: 16 }}>
-          <button
-            className={`mic-button ${isListening ? 'listening' : ''}`}
-            onClick={toggleListen}
-            title={isListening ? 'Listening... click to stop' : 'Click to speak emergency condition'}
-            style={{
-              width: 72, height: 72, borderRadius: '50%', border: 'none',
-              background: isListening ? '#e14b4b' : '#4d7cfe', color: '#fff',
-              fontSize: 28, cursor: 'pointer', outline: 'none',
-              boxShadow: isListening ? '0 0 20px rgba(225, 75, 75, 0.7)' : '0 0 15px rgba(77, 124, 254, 0.4)',
-              transition: 'all 0.3s ease'
-            }}
-          >
-            {isListening ? '⏹️' : '🎙️'}
-          </button>
-          <div style={{ marginTop: 10, fontSize: 13, fontWeight: 600, color: isListening ? '#ff6b6b' : '#8b93a7' }}>
-            {isListening ? 'Listening to speech... Speak condition now' : 'Click microphone to speak (or edit text below)'}
+    <div className="chat-container">
+      {/* Top Banner if an Emergency is Active */}
+      {activeDispatch && (
+        <div className="active-dispatch-banner">
+          <div className="banner-pill">
+            <span className="pulse-dot"></span> 🟢 ER Pre-Alert Transmitted to {activeDispatch.hospital_name}
           </div>
-          {isSpeaking && (
-            <div className="small" style={{ color: '#66ffcc', marginTop: 4 }}>
-              🔊 AI Dispatcher is speaking response...
+          <div className="banner-details">
+            <span>Case: <strong>{activeDispatch.case_id}</strong></span>
+            <span>Hospital: <strong>{activeDispatch.hospital_name}</strong></span>
+            <span>Ambulance: <strong style={{ color: '#66a3ff' }}>Unit {activeDispatch.ambulance_id}</strong></span>
+            <span>ETA: <strong style={{ color: '#66ffcc' }}>{activeDispatch.eta} min</strong></span>
+          </div>
+        </div>
+      )}
+
+      {/* Main Chat Thread Area */}
+      <div className="chat-thread">
+        {messages.map(msg => (
+          <div key={msg.id} className={`chat-message ${msg.role}`}>
+            <div className="msg-avatar">
+              {msg.role === 'assistant' ? '🤖' : '👤'}
             </div>
-          )}
-        </div>
+            <div className="msg-bubble">
+              <div className="msg-text">{msg.text}</div>
 
-        <label style={{ fontWeight: 600 }}>Emergency Symptom &amp; Location Transcript</label>
-        <textarea
-          rows={3}
-          value={transcript}
-          onChange={e => setTranscript(e.target.value)}
-          placeholder="Describe symptoms, patient condition, and village..."
-          style={{ width: '100%', background: '#0b0f18', border: '1px solid #2a3350', color: '#e6e9f0', borderRadius: 6, padding: 10, fontSize: 13 }}
-        />
-
-        <div style={{ marginTop: 10 }}>
-          <div className="small" style={{ marginBottom: 6, color: '#8b93a7' }}>⚡ Quick Scenario Presets:</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {samplePrompts.map((p, idx) => (
-              <button
-                key={idx}
-                className="chip-btn"
-                onClick={() => { setTranscript(p); handleDispatch(p) }}
-                style={{ background: '#192238', border: '1px solid #283658', color: '#ccd4e6', borderRadius: 14, padding: '4px 10px', fontSize: 11, cursor: 'pointer' }}
-              >
-                {p.slice(0, 38)}…
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div style={{ marginTop: 16, display: 'flex', gap: 10 }}>
-          <button
-            className="btn"
-            onClick={() => handleDispatch()}
-            disabled={isProcessing || !transcript.trim()}
-            style={{ flex: 1, padding: '10px 16px', fontSize: 14 }}
-          >
-            {isProcessing ? '⚡ Computing Optimal Dispatch…' : '🚀 Dispatch Emergency via AI Agent'}
-          </button>
-          {response && (
-            <button
-              className="btn secondary"
-              onClick={() => speakText(response.reply)}
-              title="Replay Voice Dispatch Response"
-            >
-              🔊 Replay Audio
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Right Column: Visual Execution Loader & Dynamic Confirmation Card */}
-      <div className="card">
-        <h3 style={{ color: '#66a3ff' }}>📊 Real-Time Algorithmic Execution &amp; Dispatch Output</h3>
-
-        {/* Live Step-by-Step Execution Loader */}
-        <div className="execution-loader-card" style={{ background: '#101626', border: '1px solid #1f2a44', borderRadius: 8, padding: 12, marginBottom: 14 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: '#8b93a7', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Visual Proof of Computation
-          </div>
-
-          {executionSteps.length === 0 && !isProcessing && (
-            <div className="small" style={{ color: '#66738c', fontStyle: 'italic' }}>
-              Awaiting emergency trigger. Submit voice or text to observe live step-by-step constraint mapping and A* routing.
-            </div>
-          )}
-
-          {executionSteps.map((step, idx) => (
-            <div key={idx} className="step-row" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 0', borderBottom: idx < executionSteps.length - 1 ? '1px solid #1a233a' : 'none' }}>
-              <span style={{ color: step.status === 'FAILED' ? '#ff6b6b' : '#66ffcc', fontSize: 14 }}>
-                {step.status === 'FAILED' ? '❌' : '✓'}
-              </span>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: '#e6e9f0' }}>
-                  {step.label}
-                  {step.time_ms && <span style={{ color: '#4d7cfe', marginLeft: 6, fontSize: 11 }}>({step.time_ms} ms)</span>}
+              {/* Embedded Dispatch Summary Card inside AI response */}
+              {msg.dispatch && (
+                <div className="msg-dispatch-card">
+                  <div className="dispatch-header">
+                    <span className="badge CRITICAL">🚑 AMBULANCE DISPATCHED</span>
+                    <span className="dispatch-eta">ETA: {msg.dispatch.eta} mins</span>
+                  </div>
+                  <div className="dispatch-grid">
+                    <div>
+                      <div className="label">Destination Hospital</div>
+                      <div className="val">{msg.dispatch.hospital_name}</div>
+                    </div>
+                    <div>
+                      <div className="label">Assigned Unit</div>
+                      <div className="val">Ambulance {msg.dispatch.ambulance_id}</div>
+                    </div>
+                    <div>
+                      <div className="label">Patient Location</div>
+                      <div className="val">{msg.dispatch.village}</div>
+                    </div>
+                  </div>
                 </div>
-                {step.detail && <div className="small" style={{ color: '#8b93a7', marginTop: 2 }}>{step.detail}</div>}
-              </div>
-            </div>
-          ))}
-        </div>
+              )}
 
-        {/* Dynamic Dispatch Confirmation Card */}
-        {response ? (
-          <div className="dispatch-confirm-card" style={{ background: '#141d33', border: '1px solid #2d3c63', borderRadius: 8, padding: 14 }}>
-            {/* ER Pre-Alert Pill */}
-            <div style={{ background: 'rgba(102, 255, 204, 0.12)', border: '1px solid #66ffcc', borderRadius: 20, padding: '5px 12px', display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 12, fontSize: 12, color: '#66ffcc', fontWeight: 600 }}>
-              <span>🟢</span> ER Pre-Alert Transmitted to {response.hospital_name} (Patient Vitals &amp; ETA Shared)
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <div style={{ fontSize: 15, fontWeight: 700, color: '#fff' }}>
-                Case Ref: <span style={{ color: '#4d7cfe' }}>{response.case_id}</span>
-              </div>
-              <span className={`badge ${response.urgency}`}>{response.urgency}</span>
-            </div>
-
-            <div className="grid grid-3" style={{ gap: 8, marginBottom: 12 }}>
-              <div style={{ background: '#0e1526', padding: 8, borderRadius: 6 }}>
-                <div className="small" style={{ color: '#8b93a7' }}>Assigned Hospital</div>
-                <div style={{ fontWeight: 600, fontSize: 13, color: '#ff6b6b' }}>{response.hospital_name}</div>
-              </div>
-              <div style={{ background: '#0e1526', padding: 8, borderRadius: 6 }}>
-                <div className="small" style={{ color: '#8b93a7' }}>Ambulance Allocated</div>
-                <div style={{ fontWeight: 600, fontSize: 13, color: '#66a3ff' }}>Unit {response.ambulance_id}</div>
-              </div>
-              <div style={{ background: '#0e1526', padding: 8, borderRadius: 6 }}>
-                <div className="small" style={{ color: '#8b93a7' }}>Estimated Arrival</div>
-                <div style={{ fontWeight: 700, fontSize: 14, color: '#66ffcc' }}>{response.eta} min</div>
-              </div>
-            </div>
-
-            {/* Empathetic Dispatch Speech Text */}
-            <div style={{ background: '#0b0f1a', borderRadius: 6, padding: 10, borderLeft: '3px solid #66ffcc' }}>
-              <div className="small" style={{ color: '#66ffcc', fontWeight: 600, marginBottom: 4 }}>
-                💬 Empathetic Dispatcher Response (Spoken Out Loud):
-              </div>
-              <div style={{ fontSize: 13, color: '#e6e9f0', fontStyle: 'italic', lineHeight: 1.4 }}>
-                "{response.reply}"
-              </div>
+              <div className="msg-time">{msg.time}</div>
             </div>
           </div>
-        ) : (
-          <div style={{ textAlign: 'center', padding: '30px 10px', color: '#66738c' }}>
-            <div style={{ fontSize: 32, marginBottom: 8 }}>🚑</div>
-            <div>Submit an emergency request above to see dynamic hospital &amp; ambulance assignment with ER pre-alert.</div>
+        ))}
+
+        {isTyping && (
+          <div className="chat-message assistant">
+            <div className="msg-avatar">🤖</div>
+            <div className="msg-bubble typing-bubble">
+              <span className="typing-dot"></span>
+              <span className="typing-dot"></span>
+              <span className="typing-dot"></span>
+            </div>
           </div>
         )}
+
+        <div ref={chatEndRef} />
+      </div>
+
+      {/* Quick Suggestion Chips */}
+      <div className="chat-chips">
+        <span className="chip-label">Suggestions:</span>
+        {quickPrompts.map((q, i) => (
+          <button key={i} className="chat-chip" onClick={() => sendMessage(q)}>
+            {q}
+          </button>
+        ))}
+      </div>
+
+      {/* Chat Input & Talk Bar */}
+      <div className="chat-input-bar">
+        {/* Voice Microphone Talk Button */}
+        <button
+          className={`mic-talk-btn ${isListening ? 'listening' : ''}`}
+          onClick={toggleListen}
+          title={isListening ? 'Listening... click to stop' : 'Click to talk with your voice'}
+        >
+          {isListening ? '⏹️' : '🎙️'}
+        </button>
+
+        {/* Text Input Field */}
+        <input
+          type="text"
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && sendMessage()}
+          placeholder={isListening ? 'Listening to your voice…' : 'Type or talk: Describe symptom, ask ETA, or request advice…'}
+          className="chat-input-field"
+        />
+
+        {/* Send Button */}
+        <button
+          className="chat-send-btn"
+          onClick={() => sendMessage()}
+          disabled={!input.trim() || isTyping}
+        >
+          ➤
+        </button>
+
+        {/* Voice Audio Readout Toggle */}
+        <button
+          className={`voice-toggle-btn ${voiceEnabled ? 'active' : ''}`}
+          onClick={() => {
+            if (voiceEnabled && window.speechSynthesis) window.speechSynthesis.cancel()
+            setVoiceEnabled(!voiceEnabled)
+          }}
+          title={voiceEnabled ? 'Voice output enabled (Click to mute)' : 'Voice output muted (Click to unmute)'}
+        >
+          {voiceEnabled ? '🔊' : '🔇'}
+        </button>
       </div>
     </div>
   )

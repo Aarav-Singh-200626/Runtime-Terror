@@ -7,24 +7,24 @@ import Analytics from './components/Analytics.jsx'
 import EmergencyForm from './components/EmergencyForm.jsx'
 import SimControls from './components/SimControls.jsx'
 import AIEmergencyAgent from './components/AIEmergencyAgent.jsx'
-import { getGraph, getState, connectLive, tick, subscribeLatency, runScenario } from './services/api'
+import { getGraph, getState, connectLive, tick, subscribeLatency } from './services/api'
 
 const TABS = [
-  'Dashboard',
-  'Map View',
-  'Create Emergency',
-  '🎙️ AI Voice Agent',
-  'Live Simulation',
-  'Decision Log',
-  'Analytics'
+  { id: 'agent', label: '💬 AI Voice Dispatcher' },
+  { id: 'map', label: '🗺️ Map View' },
+  { id: 'dashboard', label: '📊 Operations Dashboard' },
+  { id: 'intake', label: '📋 Emergency Intake' },
+  { id: 'sim', label: '🎯 Scenarios & Controls' },
+  { id: 'log', label: '📜 Decision Log' },
+  { id: 'analytics', label: '📈 Analytics' },
 ]
 
 export default function App() {
-  const [tab, setTab] = useState('Dashboard')
+  const [tab, setTab] = useState('agent')
   const [graph, setGraph] = useState(null)
   const [state, setState] = useState(null)
   const [autoPlay, setAutoPlay] = useState(false)
-  const [latency, setLatency] = useState(1.2)
+  const [latency, setLatency] = useState(0.85)
   const wsRef = useRef(null)
 
   const refresh = useCallback(async () => {
@@ -70,76 +70,74 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {/* Top Header with Live Counter Badge & Performance Latency */}
-      <div className="topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>🏥</span> Rural Healthcare Dispatch &amp; Routing Engine
-          </h1>
-          <span className="live-status-pill">
-            <span className="pulse-dot"></span> LIVE SYSTEM
-          </span>
+      {/* Sleek, Simplified Top Navigation Bar */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="app-title">
+            <span className="title-icon">🏥</span>
+            <span className="title-text">Rural Healthcare Dispatch Engine</span>
+          </div>
+          <div className="live-pill">
+            <span className="pulse-dot"></span> LIVE DISPATCH
+          </div>
         </div>
 
-        {/* Global Real-Time Counters Badge */}
-        <div className="status-badge-container">
-          <div className="status-counter-badge">
-            <span>📋 Active: <strong>{counters.active_requests}</strong></span>
-            <span className="sep">|</span>
-            <span>⏳ Queued: <strong>{counters.queued_requests}</strong></span>
-            <span className="sep">|</span>
-            <span>🚑 Dispatched: <strong>{counters.dispatched_ambulances}</strong></span>
-            <span className="sep">|</span>
-            <span>🛏️ Free Beds: <strong>{counters.free_beds_total}</strong></span>
+        {/* Global Live Counters & Performance Badge */}
+        <div className="topbar-right">
+          <div className="counter-pill">
+            <span>Active: <strong>{counters.active_requests}</strong></span>
+            <span className="sep">·</span>
+            <span>Queued: <strong>{counters.queued_requests}</strong></span>
+            <span className="sep">·</span>
+            <span>Dispatched: <strong>{counters.dispatched_ambulances}</strong></span>
+            <span className="sep">·</span>
+            <span>Free Beds: <strong>{counters.free_beds_total}</strong></span>
           </div>
 
-          {/* Latency Performance Indicator */}
-          <div className="latency-badge" title="FastAPI Graph Calculation Response Time">
+          <div className="latency-badge" title="FastAPI A* Graph Search Latency">
             ⚡ {latency.toFixed(2)} ms
           </div>
 
-          <div className="clock">
-            {state?.now ? new Date(state.now).toLocaleTimeString() : 'Connecting…'}
+          <div className="clock-badge">
+            🕒 {state?.now ? new Date(state.now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* Tab Navigation */}
-      <div className="tabs">
+      {/* Simplified Tabs */}
+      <nav className="tab-nav">
         {TABS.map(t => (
           <button
-            key={t}
-            className={tab === t ? 'active' : ''}
-            onClick={() => setTab(t)}
+            key={t.id}
+            className={`tab-btn ${tab === t.id ? 'active' : ''}`}
+            onClick={() => setTab(t.id)}
           >
-            {t}
+            {t.label}
           </button>
         ))}
-      </div>
+      </nav>
 
       {/* Main View Area */}
-      <div className="main-area">
-        {tab === 'Dashboard' && (
-          <div>
-            <Dashboard state={state} />
-          </div>
+      <main className="main-content">
+        {tab === 'agent' && (
+          <AIEmergencyAgent graph={graph} onDispatched={refresh} />
         )}
 
-        {tab === 'Map View' && (
-          <div style={{ height: 'calc(100vh - 140px)', width: '100%' }}>
+        {tab === 'map' && (
+          <div style={{ height: 'calc(100vh - 125px)', width: '100%' }}>
             <MapView graph={graph} state={state} />
           </div>
         )}
 
-        {tab === 'Create Emergency' && (
+        {tab === 'dashboard' && (
+          <Dashboard state={state} />
+        )}
+
+        {tab === 'intake' && (
           <EmergencyForm graph={graph} onCreated={refresh} />
         )}
 
-        {tab === '🎙️ AI Voice Agent' && (
-          <AIEmergencyAgent graph={graph} onDispatched={refresh} />
-        )}
-
-        {tab === 'Live Simulation' && (
+        {tab === 'sim' && (
           <div className="grid grid-2" style={{ gap: 16 }}>
             <QueuePanel state={state} onUpdated={refresh} />
             <SimControls
@@ -152,14 +150,14 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'Decision Log' && (
+        {tab === 'log' && (
           <DecisionLog state={state} />
         )}
 
-        {tab === 'Analytics' && (
+        {tab === 'analytics' && (
           <Analytics state={state} />
         )}
-      </div>
+      </main>
     </div>
   )
 }

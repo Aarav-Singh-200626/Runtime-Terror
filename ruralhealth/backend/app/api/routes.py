@@ -1,14 +1,15 @@
 import asyncio
+import json
 import re
 import time
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from app.algorithms.routing import best_route, dijkstra, astar
+from app.algorithms.routing import astar, best_route, dijkstra
 from app.algorithms.scheduling import PatientRequest, SLA_MINUTES, Urgency
 from app.models.schemas import (AIEmergencyRequestIn, CongestionUpdateIn,
                                 NewRequestIn, RoadActionIn, RouteQueryIn,
@@ -21,12 +22,13 @@ router = APIRouter()
 
 # --------------------------------------------------------------- symptom parsing
 def parse_symptoms(text: str) -> dict:
-    """Intelligently infers urgency, specialty, and medication from clinical symptom text."""
+    """Intelligently infers urgency, specialty, medication, and village from clinical symptom text."""
     t = text.lower()
     specialty = None
     medicine = None
-    urgency = Urgency.CRITICAL
+    urgency = Urgency.HIGH
     village = "village_a"
+    has_emergency = False
 
     # Detect village if mentioned
     village_map = {
@@ -45,33 +47,40 @@ def parse_symptoms(text: str) -> dict:
             break
 
     # Clinical keywords
-    if any(k in t for k in ["heart", "chest pain", "cardiac", "heart attack", "angina", "pulse"]):
+    if any(k in t for k in ["heart", "chest pain", "cardiac", "heart attack", "angina", "pulse", "collapsed", "breathing"]):
         specialty = "cardiology"
         medicine = "cardiac_medication"
         urgency = Urgency.CRITICAL
-    elif any(k in t for k in ["stroke", "seizure", "unconscious", "brain", "paralysis", "head trauma"]):
+        has_emergency = True
+    elif any(k in t for k in ["stroke", "seizure", "unconscious", "brain", "paralysis", "head trauma", "headache", "fainted"]):
         specialty = "neurology"
         urgency = Urgency.CRITICAL
-    elif any(k in t for k in ["fracture", "bone", "accident", "fall", "injury", "arm", "leg"]):
+        has_emergency = True
+    elif any(k in t for k in ["fracture", "broken", "bone", "accident", "fall", "injury", "arm", "leg", "bleeding"]):
         specialty = "orthopedics"
         urgency = Urgency.HIGH
-    elif any(k in t for k in ["fever", "infection", "cough", "flu", "chills"]):
+        has_emergency = True
+    elif any(k in t for k in ["fever", "infection", "cough", "flu", "chills", "sick", "pain", "nausea", "vomiting"]):
         specialty = "general"
         medicine = "antibiotics"
         urgency = Urgency.MEDIUM
+        has_emergency = True
     elif any(k in t for k in ["diabetes", "sugar", "insulin"]):
         specialty = "general"
         medicine = "insulin"
         urgency = Urgency.HIGH
-    else:
+        has_emergency = True
+    elif any(k in t for k in ["emergency", "ambulance", "help", "dying", "doctor", "urgent"]):
         specialty = "general"
-        urgency = Urgency.HIGH
+        urgency = Urgency.CRITICAL
+        has_emergency = True
 
     return {
         "urgency": urgency,
         "specialty_required": specialty,
         "medicine_required": medicine,
         "village_node": village,
+        "has_emergency": has_emergency,
     }
 
 
@@ -212,11 +221,76 @@ def calculate_custom_route(body: RouteQueryIn):
 @router.post("/api/ai-emergency-agent")
 async def ai_emergency_agent(body: AIEmergencyRequestIn):
     """
-    Local AI Emergency Voice Agent.
-    Parses condition text -> runs dynamic hospital/ambulance allocation ->
-    generates empathetic speech response with dynamic results via Ollama or built-in generator.
+    Conversational AI Emergency Voice & Chat Agent.
+    Enables true conversational dialogue:
+    - User can speak or send messages naturally.
+    - If symptoms / emergency are described, executes dynamic routing & hospital allocation engine.
+    - If follow-up or query, responds contextually using active dispatch state.
+    - Generates spoken empathetic reply via Ollama or built-in clinical responder.
     """
-    inferred = parse_symptoms(body.transcript)
+    user_input = (body.message or body.transcript or "").strip()
+    if not user_input:
+        return {
+            "reply": "I am your Rural Healthcare Emergency Dispatcher. Please tell me your symptoms and your location.",
+            "dispatched": False,
+        }
+
+    t_lower = user_input.lower()
+    inferred = parse_symptoms(user_input)
+
+    # Check for status / question queries
+    is_status_query = any(k in t_lower for k in ["how far", "where is", "when will", "eta", "status", "how long", "update", "arrived", "coming"])
+    is_advice_query = any(k in t_lower for k in ["what should i do", "first aid", "cpr", "how to help", "what to do", "breathe", "chest"])
+    is_greeting = any(k in t_lower for k in ["hello", "hi", "hey", "who are you", "good morning", "good evening"])
+
+    active_dispatches = list(state.engine.active_dispatches.values())
+    latest_dispatch = active_dispatches[-1] if active_dispatches else None
+
+    # Scenario A: Follow-up question about an existing active dispatch
+    if is_status_query and latest_dispatch:
+        hosp_name = latest_dispatch.get("hospital_name", "the hospital")
+        amb_id = latest_dispatch.get("ambulance_id", "A1")
+        eta = latest_dispatch.get("eta_minutes", 15.0)
+        req_id = latest_dispatch.get("request_id", "")
+        reply = (
+            f"Ambulance {amb_id} is currently en route for case {req_id} heading to {hosp_name}. "
+            f"The estimated arrival time is approximately {eta:.1f} minutes. Our team is monitoring the route in real time."
+        )
+        return {
+            "reply": reply,
+            "dispatched": False,
+            "hospital_name": hosp_name,
+            "ambulance_id": amb_id,
+            "eta": round(eta, 1),
+            "case_id": req_id,
+            "is_followup": True,
+        }
+
+    # Scenario B: First-aid / Medical Guidance question
+    if is_advice_query and not inferred["has_emergency"] and latest_dispatch:
+        reply = (
+            "While waiting for the ambulance, keep the patient seated comfortably in an upright position. "
+            "Loosen tight clothing around the neck and chest, stay calm, and ensure someone is outside to flag down the paramedics."
+        )
+        return {
+            "reply": reply,
+            "dispatched": False,
+            "is_advice": True,
+        }
+
+    # Scenario C: Pure Greeting without emergency
+    if is_greeting and not inferred["has_emergency"]:
+        avail_amb = sum(1 for a in state.engine.ambulances.values() if a["status"] == "AVAILABLE")
+        reply = (
+            f"Hello, this is the Rural Healthcare Emergency Dispatch Center. We have {avail_amb} ambulances "
+            "standing by across the district network. How can I help you today? Please tell me if anyone needs emergency medical care."
+        )
+        return {
+            "reply": reply,
+            "dispatched": False,
+        }
+
+    # Scenario D: Emergency intake / dispatch triggered
     village = body.village_node or inferred["village_node"]
     urgency = Urgency(body.urgency) if body.urgency else inferred["urgency"]
     specialty = body.specialty_required or inferred["specialty_required"]
@@ -246,23 +320,19 @@ async def ai_emergency_agent(body: AIEmergencyRequestIn):
     amb_id = req.assigned_ambulance or "A1"
     eta = round(req.eta_minutes or 16.5, 1)
 
-    village_name = state.engine.graph.nodes.get(village, None)
-    v_label = village_name.name if village_name else village
+    village_node_obj = state.engine.graph.nodes.get(village, None)
+    v_label = village_node_obj.name if village_node_obj else village
 
-    # Construct prompt for LLM
-    system_prompt = (
-        f"You are a calm, warm, empathetic emergency medical dispatcher for rural healthcare. "
-        f"The patient in {v_label} reported: '{body.transcript}'. "
-        f"Our dynamic routing algorithm has assigned Ambulance {amb_id} to transport the patient to {hosp_name}. "
-        f"The estimated arrival time is {eta} minutes. "
-        f"In 2 to 3 comforting sentences, reassure the caller, clearly state the ambulance ID ({amb_id}), "
-        f"hospital ({hosp_name}), ETA ({eta} mins), and give one simple calming first-aid instruction."
-    )
-
+    # Try local Ollama LLM
     llm_reply = None
     try:
-        # Attempt calling local Ollama instance if available
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        system_prompt = (
+            f"You are a calm, compassionate emergency medical dispatcher for rural healthcare. "
+            f"The user said: '{user_input}'. "
+            f"Our routing algorithm has dispatched Ambulance {amb_id} to {v_label} and will transport the patient to {hosp_name} with an ETA of {eta} minutes. "
+            f"In 2 to 3 natural, comforting sentences, answer the caller warmly, explicitly mention Ambulance {amb_id}, {hosp_name}, and ETA of {eta} minutes, and provide one clear calming first-aid instruction."
+        )
+        async with httpx.AsyncClient(timeout=2.5) as client:
             resp = await client.post(
                 "http://localhost:11434/api/generate",
                 json={
@@ -272,41 +342,39 @@ async def ai_emergency_agent(body: AIEmergencyRequestIn):
                 }
             )
             if resp.status_code == 200:
-                data = resp.json()
-                llm_reply = data.get("response", "").strip()
+                llm_reply = resp.json().get("response", "").strip()
     except Exception:
         llm_reply = None
 
-    # High-quality fallback generator ensuring zero broken voice responses
+    # Resilient clinical conversational fallback
     if not llm_reply:
         if urgency == Urgency.CRITICAL and specialty == "cardiology":
             llm_reply = (
                 f"Please stay calm, help is already on the way. Advanced Life Support Ambulance {amb_id} "
                 f"has been dispatched to {v_label} and will transport the patient directly to {hosp_name} "
-                f"with an estimated arrival in {eta} minutes. Please keep the patient seated upright, "
-                f"loosen any tight clothing, and keep them calm while the paramedics arrive."
+                f"with an arrival ETA of {eta} minutes. Keep the patient resting upright, loosen tight clothing, "
+                f"and take slow breaths while the medical crew is en route."
             )
         elif specialty == "neurology":
             llm_reply = (
-                f"Help is on the way. Ambulance {amb_id} is en route to {v_label} with an ETA of {eta} minutes, "
-                f"heading to {hosp_name}. Please protect the patient from sharp objects, do not hold them down, "
-                f"and ensure their airway stays clear until our medical team reaches you."
+                f"Emergency team is responding immediately. Ambulance {amb_id} is dispatched to {v_label} "
+                f"heading to {hosp_name} in {eta} minutes. Please ensure the patient is in a safe position, "
+                f"cushion their head, and keep their airway clear until paramedics arrive."
             )
         elif specialty == "orthopedics":
             llm_reply = (
-                f"We have received your emergency call. Ambulance {amb_id} is dispatched to {v_label} and will take "
-                f"you to {hosp_name} in approximately {eta} minutes. Please keep the injured limb immobilized "
-                f"and rest comfortably until the paramedic team arrives."
+                f"We have dispatched Ambulance {amb_id} to {v_label} with an estimated arrival time of {eta} minutes. "
+                f"You will be transported to {hosp_name}. Please do not move the injured area and apply gentle support until help arrives."
             )
         else:
             llm_reply = (
-                f"We are here to help you. Ambulance {amb_id} has been dispatched to {v_label} with an estimated "
-                f"arrival time of {eta} minutes, routing to {hosp_name}. Please rest in a comfortable position "
-                f"and take slow, steady breaths while our crew makes their way to you."
+                f"I've dispatched Ambulance {amb_id} to {v_label} to take you to {hosp_name}, "
+                f"with an arrival time of approximately {eta} minutes. Please sit comfortably and rest while the crew is on their way."
             )
 
     return {
         "reply": llm_reply,
+        "dispatched": True,
         "hospital_name": hosp_name,
         "hospital_id": hosp_id,
         "ambulance_id": amb_id,
@@ -371,7 +439,6 @@ async def run_scenario(scenario_id: str):
     eng = state.engine
 
     if scenario_id in ("1", "scenario-1", "normal-traffic"):
-        # Scenario 1: Normal Traffic - Cardiac Emergency at Village A
         req = PatientRequest(
             id="P-SCENARIO1", village_node="village_a", specialty_required="cardiology",
             urgency=Urgency.CRITICAL, medicine_required="cardiac_medication",
@@ -386,7 +453,6 @@ async def run_scenario(scenario_id: str):
         }
 
     elif scenario_id in ("2", "scenario-2", "heavy-congestion"):
-        # Scenario 2: Heavy Congestion on primary arteries
         await eng.set_road_congestion("R1", 2.8)
         await eng.set_road_congestion("R2", 2.5)
         req = PatientRequest(
@@ -403,7 +469,6 @@ async def run_scenario(scenario_id: str):
         }
 
     elif scenario_id in ("3", "scenario-3", "road-blocked", "demo-scenario"):
-        # Scenario 3: Road R3 closure with dynamic reroute
         req1 = PatientRequest(
             id="P-DEMO1", village_node="village_a", specialty_required="cardiology",
             urgency=Urgency.CRITICAL, medicine_required="cardiac_medication",
@@ -411,7 +476,7 @@ async def run_scenario(scenario_id: str):
         )
         await eng.submit_request(req1)
         await eng.tick(minutes=4)
-        await eng.close_road("R3")  # triggers dynamic rerouting
+        await eng.close_road("R3")
         return {
             "title": "Scenario 3: Road R3 Blocked - Dynamic Re-routing",
             "description": "Active ambulance dispatch en-route detects Road R3 closure -> A* automatically recalculates alternative route with updated ETA.",
@@ -419,17 +484,14 @@ async def run_scenario(scenario_id: str):
         }
 
     elif scenario_id in ("4", "scenario-4", "anti-starvation"):
-        # Scenario 4: Anti-starvation priority queue and concurrent contention
         req_med = PatientRequest(
             id="P-WAIT-MED", village_node="village_e", specialty_required=None,
             urgency=Urgency.MEDIUM, medicine_required=None,
             created_at=eng.now, sla_minutes=SLA_MINUTES[Urgency.MEDIUM],
         )
         await eng.submit_request(req_med)
-        # Advance simulated time so MEDIUM request ages
         await eng.tick(minutes=35)
 
-        # Fresh HIGH and CRITICAL arrivals
         req_high = PatientRequest(
             id="P-FRESH-HIGH", village_node="village_d", specialty_required=None,
             urgency=Urgency.HIGH, medicine_required=None,

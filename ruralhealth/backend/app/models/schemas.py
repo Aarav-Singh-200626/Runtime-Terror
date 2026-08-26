@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -12,7 +12,10 @@ class NewRequestIn(BaseModel):
 
 
 class AIEmergencyRequestIn(BaseModel):
-    transcript: str
+    message: Optional[str] = None
+    transcript: Optional[str] = None
+    history: Optional[List[Dict[str, Any]]] = []
+    session_id: Optional[str] = None
     village_node: Optional[str] = None
     urgency: Optional[str] = None
     specialty_required: Optional[str] = None

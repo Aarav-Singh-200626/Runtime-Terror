@@ -1,0 +1,15 @@
+node_modules/
+**/node_modules/
+__pycache__/
+**/__pycache__/
+*.pyc
+**/*.pyc
+venv/
+**/venv/
+healthcare.db
+**/healthcare.db
+dist/
+**/dist/
+.DS_Store
+**/.DS_Store
+.env

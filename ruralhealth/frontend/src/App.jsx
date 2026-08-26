@@ -10,17 +10,14 @@ import AIEmergencyAgent from './components/AIEmergencyAgent.jsx'
 import { getGraph, getState, connectLive, tick, subscribeLatency } from './services/api'
 
 const TABS = [
-  { id: 'agent', label: '💬 AI Voice Dispatcher' },
-  { id: 'map', label: '🗺️ Map View' },
-  { id: 'dashboard', label: '📊 Operations Dashboard' },
-  { id: 'intake', label: '📋 Emergency Intake' },
+  { id: 'map', label: '🗺️ Command Center & Map' },
+  { id: 'dashboard', label: '📊 Operations & Queue' },
   { id: 'sim', label: '🎯 Scenarios & Controls' },
-  { id: 'log', label: '📜 Decision Log' },
-  { id: 'analytics', label: '📈 Analytics' },
+  { id: 'analytics', label: '📜 Decisions & Analytics' },
 ]
 
 export default function App() {
-  const [tab, setTab] = useState('agent')
+  const [tab, setTab] = useState('map')
   const [graph, setGraph] = useState(null)
   const [state, setState] = useState(null)
   const [autoPlay, setAutoPlay] = useState(false)
@@ -70,7 +67,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {/* Sleek, Simplified Top Navigation Bar */}
+      {/* Sleek, Compact Top Navigation Bar */}
       <header className="topbar">
         <div className="topbar-left">
           <div className="app-title">
@@ -78,7 +75,7 @@ export default function App() {
             <span className="title-text">Rural Healthcare Dispatch Engine</span>
           </div>
           <div className="live-pill">
-            <span className="pulse-dot"></span> LIVE DISPATCH
+            <span className="pulse-dot"></span> LIVE SYSTEM
           </div>
         </div>
 
@@ -94,17 +91,17 @@ export default function App() {
             <span>Free Beds: <strong>{counters.free_beds_total}</strong></span>
           </div>
 
-          <div className="latency-badge" title="FastAPI A* Graph Search Latency">
+          <div className="latency-badge" title="FastAPI A* Graph Calculation Latency">
             ⚡ {latency.toFixed(2)} ms
           </div>
 
           <div className="clock-badge">
-            🕒 {state?.now ? new Date(state.now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}
+            🕒 {state?.now ? new Date(state.now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
           </div>
         </div>
       </header>
 
-      {/* Simplified Tabs */}
+      {/* Simplified, Compact Tabs */}
       <nav className="tab-nav">
         {TABS.map(t => (
           <button
@@ -119,27 +116,30 @@ export default function App() {
 
       {/* Main View Area */}
       <main className="main-content">
-        {tab === 'agent' && (
-          <AIEmergencyAgent graph={graph} onDispatched={refresh} />
-        )}
-
+        {/* Tab 1: Command Center (Full Map + Floating Bottom-Right AI Voice Dispatcher) */}
         {tab === 'map' && (
-          <div style={{ height: 'calc(100vh - 125px)', width: '100%' }}>
+          <div className="map-view-container">
             <MapView graph={graph} state={state} />
+
+            {/* Floating Bottom-Right Conversational AI Voice Agent */}
+            <AIEmergencyAgent graph={graph} onDispatched={refresh} isFloating={true} />
           </div>
         )}
 
+        {/* Tab 2: Operations & Queue (Dashboard + Live Queue + Emergency Intake Form) */}
         {tab === 'dashboard' && (
-          <Dashboard state={state} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <Dashboard state={state} />
+            <div className="grid grid-2" style={{ gap: 16 }}>
+              <QueuePanel state={state} onUpdated={refresh} />
+              <EmergencyForm graph={graph} onCreated={refresh} />
+            </div>
+          </div>
         )}
 
-        {tab === 'intake' && (
-          <EmergencyForm graph={graph} onCreated={refresh} />
-        )}
-
+        {/* Tab 3: Scenarios & Controls (1-Click Presets + Road Toggles) */}
         {tab === 'sim' && (
           <div className="grid grid-2" style={{ gap: 16 }}>
-            <QueuePanel state={state} onUpdated={refresh} />
             <SimControls
               graph={graph}
               state={state}
@@ -147,15 +147,16 @@ export default function App() {
               autoPlay={autoPlay}
               setAutoPlay={setAutoPlay}
             />
+            <QueuePanel state={state} onUpdated={refresh} />
           </div>
         )}
 
-        {tab === 'log' && (
-          <DecisionLog state={state} />
-        )}
-
+        {/* Tab 4: Decisions & Analytics (Explainability Log + Performance SLA Charts) */}
         {tab === 'analytics' && (
-          <Analytics state={state} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <Analytics state={state} />
+            <DecisionLog state={state} />
+          </div>
         )}
       </main>
     </div>

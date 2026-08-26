@@ -1,31 +1,29 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { aiEmergencyAgent } from '../services/api'
 
-export default function AIEmergencyAgent({ graph, onDispatched }) {
+export default function AIEmergencyAgent({ graph, onDispatched, isFloating = true }) {
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Hello! I am your Rural Healthcare AI Emergency Dispatcher. You can talk to me directly using the microphone or send a message below. How can I help you today?',
+      text: '🎙️ Rural Healthcare AI Dispatcher ready. Talk with your mic or type: describe any symptoms and village.',
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     }
   ])
   const [input, setInput] = useState('')
   const [isListening, setIsListening] = useState(false)
-  const [isSpeaking, setIsSpeaking] = useState(false)
   const [isTyping, setIsTyping] = useState(false)
   const [voiceEnabled, setVoiceEnabled] = useState(true)
+  const [isMinimized, setIsMinimized] = useState(false)
   const [activeDispatch, setActiveDispatch] = useState(null)
 
   const chatEndRef = useRef(null)
   const recognitionRef = useRef(null)
 
-  // Scroll to bottom on new messages
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, isTyping])
+  }, [messages, isTyping, isMinimized])
 
-  // Setup Web Speech API for voice talk
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
     if (SpeechRecognition) {
@@ -47,7 +45,6 @@ export default function AIEmergencyAgent({ graph, onDispatched }) {
     }
   }, [])
 
-  // Web Speech Synthesis (Speak out loud)
   const speakText = (text) => {
     if (!voiceEnabled || !window.speechSynthesis) return
     window.speechSynthesis.cancel()
@@ -61,16 +58,12 @@ export default function AIEmergencyAgent({ graph, onDispatched }) {
     )
     if (preferredVoice) utterance.voice = preferredVoice
 
-    utterance.onstart = () => setIsSpeaking(true)
-    utterance.onend = () => setIsSpeaking(false)
-    utterance.onerror = () => setIsSpeaking(false)
-
     window.speechSynthesis.speak(utterance)
   }
 
   const toggleListen = () => {
     if (!recognitionRef.current) {
-      alert('Speech Recognition is not supported by your browser. Please type your message!')
+      alert('Speech recognition is not supported in this browser. Please type your message!')
       return
     }
     if (isListening) {
@@ -129,7 +122,7 @@ export default function AIEmergencyAgent({ graph, onDispatched }) {
       const errorMsg = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        text: 'I received your message. Ambulance dispatch and routing systems are standing by.',
+        text: 'I received your message. Dispatch routing engine standing by.',
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       }
       setMessages(prev => [...prev, errorMsg])
@@ -139,63 +132,89 @@ export default function AIEmergencyAgent({ graph, onDispatched }) {
   }
 
   const quickPrompts = [
-    'Severe chest pain and difficulty breathing in Village A',
-    'Farmer broke leg after falling in Village B',
-    'How far is the ambulance right now?',
-    'What first aid should I do while waiting?',
+    'Chest pain & sweating in Village A',
+    'Leg fracture in Village B',
+    'How far is the ambulance?',
   ]
 
+  if (isFloating && isMinimized) {
+    return (
+      <div className="floating-chat-minimized" onClick={() => setIsMinimized(false)}>
+        <div className="min-avatar">🎙️</div>
+        <div className="min-info">
+          <div className="min-title">AI Emergency Dispatcher</div>
+          <div className="min-sub">Click to expand voice chat</div>
+        </div>
+        <span className="pulse-dot"></span>
+      </div>
+    )
+  }
+
   return (
-    <div className="chat-container">
-      {/* Top Banner if an Emergency is Active */}
+    <div className={`ai-chat-widget ${isFloating ? 'floating-widget' : 'embedded-widget'}`}>
+      {/* Widget Header */}
+      <div className="widget-header">
+        <div className="header-left">
+          <span className="widget-icon">🎙️</span>
+          <div>
+            <div className="widget-title">AI Emergency Dispatcher</div>
+            <div className="widget-status">
+              <span className="pulse-dot"></span>
+              {isListening ? <span style={{ color: '#ff6b6b' }}>Listening to voice...</span> : 'Voice & Text Active'}
+            </div>
+          </div>
+        </div>
+
+        <div className="header-controls">
+          <button
+            className={`icon-btn ${voiceEnabled ? 'active' : ''}`}
+            onClick={() => {
+              if (voiceEnabled && window.speechSynthesis) window.speechSynthesis.cancel()
+              setVoiceEnabled(!voiceEnabled)
+            }}
+            title={voiceEnabled ? 'Voice output enabled (Click to mute)' : 'Muted (Click to enable)'}
+          >
+            {voiceEnabled ? '🔊' : '🔇'}
+          </button>
+          {isFloating && (
+            <button
+              className="icon-btn"
+              onClick={() => setIsMinimized(true)}
+              title="Minimize chat"
+            >
+              ━
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Active ER Alert Pill if an emergency was dispatched */}
       {activeDispatch && (
-        <div className="active-dispatch-banner">
-          <div className="banner-pill">
-            <span className="pulse-dot"></span> 🟢 ER Pre-Alert Transmitted to {activeDispatch.hospital_name}
-          </div>
-          <div className="banner-details">
-            <span>Case: <strong>{activeDispatch.case_id}</strong></span>
-            <span>Hospital: <strong>{activeDispatch.hospital_name}</strong></span>
-            <span>Ambulance: <strong style={{ color: '#66a3ff' }}>Unit {activeDispatch.ambulance_id}</strong></span>
-            <span>ETA: <strong style={{ color: '#66ffcc' }}>{activeDispatch.eta} min</strong></span>
-          </div>
+        <div className="widget-dispatch-pill">
+          <span className="pulse-dot"></span>
+          <span>🟢 ER Pre-Alert: <strong>Unit {activeDispatch.ambulance_id}</strong> &rarr; {activeDispatch.hospital_name} ({activeDispatch.eta}m)</span>
         </div>
       )}
 
-      {/* Main Chat Thread Area */}
-      <div className="chat-thread">
+      {/* Chat Messages Thread */}
+      <div className="widget-chat-thread">
         {messages.map(msg => (
           <div key={msg.id} className={`chat-message ${msg.role}`}>
-            <div className="msg-avatar">
-              {msg.role === 'assistant' ? '🤖' : '👤'}
-            </div>
+            <div className="msg-avatar">{msg.role === 'assistant' ? '🤖' : '👤'}</div>
             <div className="msg-bubble">
               <div className="msg-text">{msg.text}</div>
 
-              {/* Embedded Dispatch Summary Card inside AI response */}
               {msg.dispatch && (
-                <div className="msg-dispatch-card">
-                  <div className="dispatch-header">
-                    <span className="badge CRITICAL">🚑 AMBULANCE DISPATCHED</span>
-                    <span className="dispatch-eta">ETA: {msg.dispatch.eta} mins</span>
+                <div className="mini-dispatch-box">
+                  <div className="mini-dispatch-title">
+                    <span>🚑 Unit {msg.dispatch.ambulance_id}</span>
+                    <span style={{ color: '#66ffcc', fontWeight: 700 }}>ETA {msg.dispatch.eta} min</span>
                   </div>
-                  <div className="dispatch-grid">
-                    <div>
-                      <div className="label">Destination Hospital</div>
-                      <div className="val">{msg.dispatch.hospital_name}</div>
-                    </div>
-                    <div>
-                      <div className="label">Assigned Unit</div>
-                      <div className="val">Ambulance {msg.dispatch.ambulance_id}</div>
-                    </div>
-                    <div>
-                      <div className="label">Patient Location</div>
-                      <div className="val">{msg.dispatch.village}</div>
-                    </div>
+                  <div className="small" style={{ color: '#cbd5e1' }}>
+                    Destination: <strong style={{ color: '#f1f5f9' }}>{msg.dispatch.hospital_name}</strong>
                   </div>
                 </div>
               )}
-
               <div className="msg-time">{msg.time}</div>
             </div>
           </div>
@@ -211,60 +230,43 @@ export default function AIEmergencyAgent({ graph, onDispatched }) {
             </div>
           </div>
         )}
-
         <div ref={chatEndRef} />
       </div>
 
-      {/* Quick Suggestion Chips */}
-      <div className="chat-chips">
-        <span className="chip-label">Suggestions:</span>
+      {/* Quick Prompts Bar */}
+      <div className="widget-chips">
         {quickPrompts.map((q, i) => (
-          <button key={i} className="chat-chip" onClick={() => sendMessage(q)}>
+          <button key={i} className="mini-chip" onClick={() => sendMessage(q)}>
             {q}
           </button>
         ))}
       </div>
 
-      {/* Chat Input & Talk Bar */}
-      <div className="chat-input-bar">
-        {/* Voice Microphone Talk Button */}
+      {/* Input & Voice Controls */}
+      <div className="widget-input-bar">
         <button
-          className={`mic-talk-btn ${isListening ? 'listening' : ''}`}
+          className={`widget-mic-btn ${isListening ? 'listening' : ''}`}
           onClick={toggleListen}
           title={isListening ? 'Listening... click to stop' : 'Click to talk with your voice'}
         >
           {isListening ? '⏹️' : '🎙️'}
         </button>
 
-        {/* Text Input Field */}
         <input
           type="text"
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && sendMessage()}
-          placeholder={isListening ? 'Listening to your voice…' : 'Type or talk: Describe symptom, ask ETA, or request advice…'}
-          className="chat-input-field"
+          placeholder={isListening ? 'Listening to speech…' : 'Talk or type: chest pain in Village A…'}
+          className="widget-input"
         />
 
-        {/* Send Button */}
         <button
-          className="chat-send-btn"
+          className="widget-send-btn"
           onClick={() => sendMessage()}
           disabled={!input.trim() || isTyping}
         >
           ➤
-        </button>
-
-        {/* Voice Audio Readout Toggle */}
-        <button
-          className={`voice-toggle-btn ${voiceEnabled ? 'active' : ''}`}
-          onClick={() => {
-            if (voiceEnabled && window.speechSynthesis) window.speechSynthesis.cancel()
-            setVoiceEnabled(!voiceEnabled)
-          }}
-          title={voiceEnabled ? 'Voice output enabled (Click to mute)' : 'Voice output muted (Click to unmute)'}
-        >
-          {voiceEnabled ? '🔊' : '🔇'}
         </button>
       </div>
     </div>

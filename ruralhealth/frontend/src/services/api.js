@@ -1,6 +1,7 @@
 import axios from 'axios'
 
-const BASE = '/api'
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const BASE = `${API_URL}/api`
 
 export const api = axios.create({ baseURL: BASE })
 
@@ -48,8 +49,11 @@ export const resetSimulation = () => api.post('/simulation/reset').then(r => r.d
 export const loadDemoScenario = () => api.post('/simulation/demo-scenario').then(r => r.data)
 
 export function connectLive(onMessage) {
-  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  const wsUrl = `${proto}://${window.location.hostname}:8000/simulation/live`
+  const apiHost = (import.meta.env.VITE_API_URL || 'http://localhost:8000')
+    .replace('http://', '')
+    .replace('https://', '')
+  const wsProto = (import.meta.env.VITE_API_URL || '').startsWith('https') ? 'wss' : 'ws'
+  const wsUrl = `${wsProto}://${apiHost}/simulation/live`
   let ws
   try {
     ws = new WebSocket(wsUrl)
